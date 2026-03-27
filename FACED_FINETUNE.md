@@ -1,6 +1,6 @@
 # FACED Fine-Tuning With LaBraM
 
-This guide runs 9-class, subject-independent emotion recognition on the FACED processed EEG files.
+This guide runs 9-class, subject-independent emotion recognition on the FACED processed EEG files on the lab machine at `/home/admin/Downloads/FACED-Labram-V2`.
 
 ## What This Pipeline Does
 
@@ -14,15 +14,15 @@ This guide runs 9-class, subject-independent emotion recognition on the FACED pr
 ## Expected Inputs
 
 - FACED processed subject files, for example:
-  - `C:\Users\prakh\Downloads\FACED-Labram-V2\Processed_data\Processed_data\sub000.pkl`
+  - `/home/admin/Downloads/FACED-Labram-V2/Processed_data/Processed_data/sub000.pkl`
 - LaBraM checkpoint:
-  - [labram-base.pth](/C:/Users/prakh/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth)
+  - [labram-base.pth](/home/admin/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth)
 
 ## 1. Create The Environment
 
-From [LaBraM](/C:/Users/prakh/Downloads/FACED-Labram-V2/LaBraM):
+From [LaBraM](/home/admin/Downloads/FACED-Labram-V2/LaBraM):
 
-```powershell
+```bash
 conda create -n labram python=3.11
 conda activate labram
 conda install pytorch==2.0.1 torchvision==0.15.2 torchaudio==2.0.2 pytorch-cuda=11.8 -c pytorch -c nvidia
@@ -30,53 +30,55 @@ conda install tensorboardX
 pip install -r requirements.txt
 ```
 
+If `requirements.txt` gives trouble on Linux, install the non-DeepSpeed dependencies manually and skip `deepspeed==0.4.0` unless you specifically need `--enable_deepspeed`.
+
 ## 2. Build The FACED Windows
 
 Run this once:
 
-```powershell
-python dataset_maker/make_FACED.py `
-  --input_dir C:\Users\prakh\Downloads\FACED-Labram-V2\Processed_data\Processed_data `
-  --output_dir C:\Users\prakh\Downloads\FACED-Labram-V2\FACED_prepared `
-  --window_seconds 8 `
-  --stride_seconds 4 `
-  --n_folds 10 `
+```bash
+python dataset_maker/make_FACED.py \
+  --input_dir /home/admin/Downloads/FACED-Labram-V2/Processed_data/Processed_data \
+  --output_dir /home/admin/Downloads/FACED-Labram-V2/FACED_prepared \
+  --window_seconds 8 \
+  --stride_seconds 4 \
+  --n_folds 10 \
   --split_seed 2024
 ```
 
 This creates:
 
-- `FACED_prepared/windows/...`
-- `FACED_prepared/metadata.csv`
-- `FACED_prepared/folds.json`
-- `FACED_prepared/dataset_info.json`
+- `/home/admin/Downloads/FACED-Labram-V2/FACED_prepared/windows/...`
+- `/home/admin/Downloads/FACED-Labram-V2/FACED_prepared/metadata.csv`
+- `/home/admin/Downloads/FACED-Labram-V2/FACED_prepared/folds.json`
+- `/home/admin/Downloads/FACED-Labram-V2/FACED_prepared/dataset_info.json`
 
 ## 3. Train One Fold
 
-From [LaBraM](/C:/Users/prakh/Downloads/FACED-Labram-V2/LaBraM):
+From [LaBraM](/home/admin/Downloads/FACED-Labram-V2/LaBraM):
 
-```powershell
-python run_class_finetuning.py `
-  --output_dir C:\Users\prakh\Downloads\FACED-Labram-V2\outputs\faced_fold0 `
-  --log_dir C:\Users\prakh\Downloads\FACED-Labram-V2\logs\faced_fold0 `
-  --model labram_base_patch200_200 `
-  --finetune C:\Users\prakh\Downloads\FACED-Labram-V2\LaBraM\checkpoints\labram-base.pth `
-  --data_path C:\Users\prakh\Downloads\FACED-Labram-V2\FACED_prepared `
-  --dataset FACED `
-  --fold 0 `
-  --n_folds 10 `
-  --val_fold_offset 1 `
-  --input_size 1600 `
-  --batch_size 32 `
-  --lr 1e-4 `
-  --weight_decay 0.05 `
-  --epochs 50 `
-  --warmup_epochs 5 `
-  --layer_decay 0.65 `
-  --drop_path 0.1 `
-  --disable_rel_pos_bias `
-  --abs_pos_emb `
-  --disable_qkv_bias `
+```bash
+python run_class_finetuning.py \
+  --output_dir /home/admin/Downloads/FACED-Labram-V2/outputs/faced_fold0 \
+  --log_dir /home/admin/Downloads/FACED-Labram-V2/logs/faced_fold0 \
+  --model labram_base_patch200_200 \
+  --finetune /home/admin/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth \
+  --data_path /home/admin/Downloads/FACED-Labram-V2/FACED_prepared \
+  --dataset FACED \
+  --fold 0 \
+  --n_folds 10 \
+  --val_fold_offset 1 \
+  --input_size 1600 \
+  --batch_size 32 \
+  --lr 1e-4 \
+  --weight_decay 0.05 \
+  --epochs 50 \
+  --warmup_epochs 5 \
+  --layer_decay 0.65 \
+  --drop_path 0.1 \
+  --disable_rel_pos_bias \
+  --abs_pos_emb \
+  --disable_qkv_bias \
   --seed 0
 ```
 
@@ -88,34 +90,44 @@ Notes:
 
 ## 4. Evaluate A Trained Fold
 
-```powershell
-python run_class_finetuning.py `
-  --eval `
-  --output_dir C:\Users\prakh\Downloads\FACED-Labram-V2\outputs\faced_fold0 `
-  --model labram_base_patch200_200 `
-  --resume C:\Users\prakh\Downloads\FACED-Labram-V2\outputs\faced_fold0\checkpoint-best.pth `
-  --data_path C:\Users\prakh\Downloads\FACED-Labram-V2\FACED_prepared `
-  --dataset FACED `
-  --fold 0 `
-  --n_folds 10 `
-  --val_fold_offset 1 `
-  --input_size 1600 `
-  --batch_size 32 `
-  --disable_rel_pos_bias `
-  --abs_pos_emb `
+```bash
+python run_class_finetuning.py \
+  --eval \
+  --output_dir /home/admin/Downloads/FACED-Labram-V2/outputs/faced_fold0 \
+  --model labram_base_patch200_200 \
+  --resume /home/admin/Downloads/FACED-Labram-V2/outputs/faced_fold0/checkpoint-best.pth \
+  --data_path /home/admin/Downloads/FACED-Labram-V2/FACED_prepared \
+  --dataset FACED \
+  --fold 0 \
+  --n_folds 10 \
+  --val_fold_offset 1 \
+  --input_size 1600 \
+  --batch_size 32 \
+  --disable_rel_pos_bias \
+  --abs_pos_emb \
   --disable_qkv_bias
 ```
 
 ## 5. Run All 10 Folds
 
-You can use the helper script:
+Use the bash helper script:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/run_faced_10fold.ps1 `
-  -DataRoot C:\Users\prakh\Downloads\FACED-Labram-V2\FACED_prepared `
-  -OutputRoot C:\Users\prakh\Downloads\FACED-Labram-V2\outputs `
-  -LogRoot C:\Users\prakh\Downloads\FACED-Labram-V2\logs `
-  -Checkpoint C:\Users\prakh\Downloads\FACED-Labram-V2\LaBraM\checkpoints\labram-base.pth
+```bash
+bash scripts/run_faced_10fold.sh \
+  /home/admin/Downloads/FACED-Labram-V2/FACED_prepared \
+  /home/admin/Downloads/FACED-Labram-V2/outputs \
+  /home/admin/Downloads/FACED-Labram-V2/logs \
+  /home/admin/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth
+```
+
+If you prefer PowerShell on Linux, the existing script also works with `pwsh`:
+
+```bash
+pwsh -File scripts/run_faced_10fold.ps1 \
+  -DataRoot /home/admin/Downloads/FACED-Labram-V2/FACED_prepared \
+  -OutputRoot /home/admin/Downloads/FACED-Labram-V2/outputs \
+  -LogRoot /home/admin/Downloads/FACED-Labram-V2/logs \
+  -Checkpoint /home/admin/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth
 ```
 
 ## 6. What To Report

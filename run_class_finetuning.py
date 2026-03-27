@@ -32,6 +32,10 @@ import utils
 from scipy import interpolate
 import modeling_finetune
 
+
+def format_percent(value):
+    return f"{value * 100:.2f}%"
+
 def get_args():
     parser = argparse.ArgumentParser('LaBraM fine-tuning and evaluation script for EEG classification', add_help=False)
     parser.add_argument('--batch_size', default=64, type=int)
@@ -488,7 +492,10 @@ def main(args, ds_init):
             metric_values.append(test_stats[metric_key])
             balanced_values.append(test_stats.get('trial_balanced_accuracy', test_stats['balanced_accuracy']))
             print(test_stats)
-        print(f"======{metric_key}: {np.mean(metric_values)} {np.std(metric_values)}, balanced accuracy: {np.mean(balanced_values)} {np.std(balanced_values)}")
+        print(
+            f"======{metric_key}: mean {format_percent(np.mean(metric_values))}, std {np.std(metric_values) * 100:.2f} pts, "
+            f"balanced accuracy: mean {format_percent(np.mean(balanced_values))}, std {np.std(balanced_values) * 100:.2f} pts"
+        )
         exit(0)
 
     print(f"Start training for {args.epochs} epochs")
@@ -518,9 +525,9 @@ def main(args, ds_init):
             val_stats = evaluate(data_loader_val, model, device, header='Val:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
             primary_metric = 'trial_accuracy' if 'trial_accuracy' in val_stats else 'accuracy'
             primary_test_metric = 'trial_accuracy' if not isinstance(data_loader_test, list) and args.dataset == 'FACED' else primary_metric
-            print(f"{primary_metric} of the network on the {len(dataset_val)} val EEG: {val_stats[primary_metric]:.2f}%")
+            print(f"{primary_metric} of the network on the {len(dataset_val)} val EEG: {format_percent(val_stats[primary_metric])}")
             test_stats = evaluate(data_loader_test, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
-            print(f"{primary_test_metric} of the network on the {len(dataset_test)} test EEG: {test_stats[primary_test_metric]:.2f}%")
+            print(f"{primary_test_metric} of the network on the {len(dataset_test)} test EEG: {format_percent(test_stats[primary_test_metric])}")
             
             if best_val_score < val_stats[primary_metric]:
                 best_val_score = val_stats[primary_metric]
@@ -530,7 +537,7 @@ def main(args, ds_init):
                         loss_scaler=loss_scaler, epoch="best", model_ema=model_ema)
                 best_test_score = test_stats[primary_test_metric]
 
-            print(f'Best {primary_metric} val: {best_val_score:.2f}%, best test: {best_test_score:.2f}%')
+            print(f'Best {primary_metric} val: {format_percent(best_val_score)}, best test: {format_percent(best_test_score)}')
             if log_writer is not None:
                 for key, value in val_stats.items():
                     if isinstance(value, (int, float, np.floating, np.integer)):

@@ -191,7 +191,6 @@ def evaluate(data_loader, model, device, header='Test:', ch_names=None, metrics=
             output = output.cpu()
         target = target.cpu()
 
-        results = utils.get_metrics(output.numpy(), target.numpy(), metrics, is_binary)
         pred.append(output)
         true.append(target)
         if batch_trial_ids is not None:
@@ -199,9 +198,6 @@ def evaluate(data_loader, model, device, header='Test:', ch_names=None, metrics=
 
         batch_size = EEG.shape[0]
         metric_logger.update(loss=loss.item())
-        for key, value in results.items():
-            metric_logger.meters[key].update(value, n=batch_size)
-        #metric_logger.meters['acc5'].update(acc5.item(), n=batch_size)
     # gather the stats from all processes
     metric_logger.synchronize_between_processes()
     print('* loss {losses.global_avg:.3f}'
