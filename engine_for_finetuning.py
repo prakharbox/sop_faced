@@ -11,6 +11,7 @@ import math
 import sys
 from typing import Iterable, Optional
 import torch
+import torch.distributed as dist
 from timm.utils import ModelEma
 import utils
 from einops import rearrange
@@ -197,7 +198,7 @@ def evaluate(data_loader, model, device, header='Test:', ch_names=None, metrics=
             trial_ids.extend(list(batch_trial_ids))
 
         batch_size = EEG.shape[0]
-        metric_logger.update(loss=loss.item())
+        metric_logger.meters['loss'].update(loss.item(), n=batch_size)
     # gather the stats from all processes
     metric_logger.synchronize_between_processes()
     print('* loss {losses.global_avg:.3f}'
@@ -205,6 +206,19 @@ def evaluate(data_loader, model, device, header='Test:', ch_names=None, metrics=
     
     pred = torch.cat(pred, dim=0).numpy()
     true = torch.cat(true, dim=0).numpy()
+    if dist.is_available() and dist.is_initialized():
+        pred_tensor = torch.from_numpy(pred).to(device)
+        true_tensor = torch.from_numpy(true).to(device)
+        pred_tensor, true_tensor = utils.all_gather_batch([pred_tensor, true_tensor])
+        pred = pred_tensor.cpu().numpy()
+        true = true_tensor.cpu().numpy()
+        if trial_ids:
+            gathered_trial_ids = [None for _ in range(dist.get_world_size())]
+            dist.all_gather_object(gathered_trial_ids, trial_ids)
+            merged_trial_ids = []
+            for rank_trial_ids in gathered_trial_ids:
+                merged_trial_ids.extend(rank_trial_ids)
+            trial_ids = merged_trial_ids
 
     ret = utils.get_metrics(pred, true, metrics, is_binary, 0.5)
     if trial_ids and not is_binary:

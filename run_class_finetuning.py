@@ -36,6 +36,15 @@ import modeling_finetune
 def format_percent(value):
     return f"{value * 100:.2f}%"
 
+
+def average_stats(stats_list):
+    keys = stats_list[0].keys()
+    averaged = {}
+    for key in keys:
+        values = [stats[key] for stats in stats_list if key in stats]
+        averaged[key] = float(np.mean(values))
+    return averaged
+
 def get_args():
     parser = argparse.ArgumentParser('LaBraM fine-tuning and evaluation script for EEG classification', add_help=False)
     parser.add_argument('--batch_size', default=64, type=int)
@@ -526,7 +535,14 @@ def main(args, ds_init):
             primary_metric = 'trial_accuracy' if 'trial_accuracy' in val_stats else 'accuracy'
             primary_test_metric = 'trial_accuracy' if not isinstance(data_loader_test, list) and args.dataset == 'FACED' else primary_metric
             print(f"{primary_metric} of the network on the {len(dataset_val)} val EEG: {format_percent(val_stats[primary_metric])}")
-            test_stats = evaluate(data_loader_test, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
+            if isinstance(data_loader_test, list):
+                test_stats_list = [
+                    evaluate(data_loader, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
+                    for data_loader in data_loader_test
+                ]
+                test_stats = average_stats(test_stats_list)
+            else:
+                test_stats = evaluate(data_loader_test, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
             print(f"{primary_test_metric} of the network on the {len(dataset_test)} test EEG: {format_percent(test_stats[primary_test_metric])}")
             
             if best_val_score < val_stats[primary_metric]:
