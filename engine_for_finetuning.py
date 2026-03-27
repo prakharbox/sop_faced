@@ -48,7 +48,9 @@ def train_one_epoch(model: torch.nn.Module, criterion: torch.nn.Module,
     else:
         optimizer.zero_grad()
 
-    for data_iter_step, (samples, targets) in enumerate(metric_logger.log_every(data_loader, print_freq, header)):
+    for data_iter_step, batch in enumerate(metric_logger.log_every(data_loader, print_freq, header)):
+        samples = batch[0]
+        targets = batch[1]
         step = data_iter_step // update_freq
         if step >= num_training_steps_per_epoch:
             continue
@@ -167,9 +169,11 @@ def evaluate(data_loader, model, device, header='Test:', ch_names=None, metrics=
     model.eval()
     pred = []
     true = []
+    trial_ids = []
     for step, batch in enumerate(metric_logger.log_every(data_loader, 10, header)):
         EEG = batch[0]
-        target = batch[-1]
+        target = batch[1]
+        batch_trial_ids = batch[2] if len(batch) > 2 else None
         EEG = EEG.float().to(device, non_blocking=True) / 100
         EEG = rearrange(EEG, 'B N (A T) -> B N A T', T=200)
         target = target.to(device, non_blocking=True)
@@ -190,6 +194,8 @@ def evaluate(data_loader, model, device, header='Test:', ch_names=None, metrics=
         results = utils.get_metrics(output.numpy(), target.numpy(), metrics, is_binary)
         pred.append(output)
         true.append(target)
+        if batch_trial_ids is not None:
+            trial_ids.extend(list(batch_trial_ids))
 
         batch_size = EEG.shape[0]
         metric_logger.update(loss=loss.item())
@@ -205,5 +211,10 @@ def evaluate(data_loader, model, device, header='Test:', ch_names=None, metrics=
     true = torch.cat(true, dim=0).numpy()
 
     ret = utils.get_metrics(pred, true, metrics, is_binary, 0.5)
+    if trial_ids and not is_binary:
+        trial_pred, trial_true = utils.aggregate_predictions_by_trial(pred, true, trial_ids)
+        trial_results = utils.get_metrics(trial_pred, trial_true, metrics, is_binary, 0.5)
+        for key, value in trial_results.items():
+            ret[f"trial_{key}"] = value
     ret['loss'] = metric_logger.loss.global_avg
     return ret

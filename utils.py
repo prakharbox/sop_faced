@@ -56,6 +56,43 @@ standard_1020 = [
     "FP1-F7", "F7-T7", "T7-P7", "P7-O1", "FP2-F8", "F8-T8", "T8-P8", "P8-O2", "FP1-F3", "F3-C3", "C3-P3", "P3-O1", "FP2-F4", "F4-C4", "C4-P4", "P4-O2"
 ]
 
+FACED_CH_NAMES = [
+    "FP1",
+    "FP2",
+    "FZ",
+    "F3",
+    "F4",
+    "F7",
+    "F8",
+    "FC1",
+    "FC2",
+    "FC5",
+    "FC6",
+    "CZ",
+    "C3",
+    "C4",
+    "T7",
+    "T8",
+    "CP1",
+    "CP2",
+    "CP5",
+    "CP6",
+    "PZ",
+    "P3",
+    "P4",
+    "P7",
+    "P8",
+    "PO3",
+    "PO4",
+    "OZ",
+    "O1",
+    "O2",
+    "A2",
+    "A1",
+]
+
+FACED_METRICS = ["accuracy", "balanced_accuracy", "cohen_kappa", "f1_weighted"]
+
 
 def bool_flag(s):
     """
@@ -150,6 +187,8 @@ class MetricLogger(object):
                 continue
             if isinstance(v, torch.Tensor):
                 v = v.item()
+            if isinstance(v, (np.floating, np.integer)):
+                v = v.item()
             assert isinstance(v, (float, int))
             self.meters[k].update(v)
 
@@ -239,6 +278,8 @@ class TensorboardLogger(object):
             if v is None:
                 continue
             if isinstance(v, torch.Tensor):
+                v = v.item()
+            if isinstance(v, (np.floating, np.integer)):
                 v = v.item()
             assert isinstance(v, (float, int))
             self.writer.add_scalar(head + "/" + k, v, self.step if step is None else step)
@@ -757,6 +798,23 @@ class TUEVLoader(torch.utils.data.Dataset):
         return X, Y
     
 
+class FACEDLoader(torch.utils.data.Dataset):
+    def __init__(self, metadata):
+        self.metadata = metadata.reset_index(drop=True)
+
+    def __len__(self):
+        return len(self.metadata)
+
+    def __getitem__(self, index):
+        sample_path = self.metadata.iloc[index]["file_path"]
+        with open(sample_path, "rb") as handle:
+            sample = pickle.load(handle)
+        X = torch.FloatTensor(sample["signal"])
+        Y = int(sample["label"])
+        trial_id = sample["trial_id"]
+        return X, Y, trial_id
+
+
 def prepare_TUEV_dataset(root):
     # set random seed
     seed = 4523
@@ -803,6 +861,60 @@ def prepare_TUAB_dataset(root):
     return train_dataset, test_dataset, val_dataset
 
 
+def prepare_FACED_dataset(root, fold=0, n_folds=10, val_fold_offset=1):
+    metadata_path = os.path.join(root, "metadata.csv")
+    folds_path = os.path.join(root, "folds.json")
+    if not os.path.exists(metadata_path):
+        raise FileNotFoundError(
+            f"FACED metadata not found at {metadata_path}. Run dataset_maker/make_FACED.py first."
+        )
+    if not os.path.exists(folds_path):
+        raise FileNotFoundError(
+            f"FACED folds not found at {folds_path}. Run dataset_maker/make_FACED.py first."
+        )
+
+    metadata = pd.read_csv(metadata_path)
+    with open(folds_path, "r", encoding="utf-8") as handle:
+        fold_info = json.load(handle)
+
+    available_folds = fold_info["folds"]
+    if n_folds != len(available_folds):
+        raise ValueError(
+            f"Requested n_folds={n_folds}, but {folds_path} contains {len(available_folds)} folds."
+        )
+    if fold < 0 or fold >= n_folds:
+        raise ValueError(f"Fold index must be in [0, {n_folds - 1}], got {fold}")
+
+    test_fold = fold
+    val_fold = (fold + val_fold_offset) % n_folds
+    if val_fold == test_fold:
+        raise ValueError("Validation fold must be different from test fold")
+
+    test_subjects = set(available_folds[test_fold])
+    val_subjects = set(available_folds[val_fold])
+    train_subjects = set(fold_info["subjects"]) - test_subjects - val_subjects
+
+    train_metadata = metadata[metadata["subject"].isin(train_subjects)].copy()
+    val_metadata = metadata[metadata["subject"].isin(val_subjects)].copy()
+    test_metadata = metadata[metadata["subject"].isin(test_subjects)].copy()
+
+    train_dataset = FACEDLoader(train_metadata)
+    val_dataset = FACEDLoader(val_metadata)
+    test_dataset = FACEDLoader(test_metadata)
+
+    print(
+        "FACED fold {} | train subjects {} val subjects {} test subjects {}".format(
+            fold, len(train_subjects), len(val_subjects), len(test_subjects)
+        )
+    )
+    print(
+        "FACED fold {} | train windows {} val windows {} test windows {}".format(
+            fold, len(train_dataset), len(val_dataset), len(test_dataset)
+        )
+    )
+    return train_dataset, test_dataset, val_dataset
+
+
 def get_metrics(output, target, metrics, is_binary, threshold=0.5):
     if is_binary:
         if 'roc_auc' not in metrics or sum(target) * (len(target) - sum(target)) != 0:  # to prevent all 0 or all 1 and raise the AUROC error
@@ -824,3 +936,23 @@ def get_metrics(output, target, metrics, is_binary, threshold=0.5):
             target, output, metrics=metrics
         )
     return results
+
+
+def aggregate_predictions_by_trial(pred, target, trial_ids):
+    grouped_pred = defaultdict(list)
+    grouped_target = {}
+
+    for pred_item, target_item, trial_id in zip(pred, target, trial_ids):
+        grouped_pred[trial_id].append(pred_item)
+        target_value = int(np.asarray(target_item).reshape(-1)[0])
+        if trial_id in grouped_target and grouped_target[trial_id] != target_value:
+            raise ValueError(f"Inconsistent labels found for trial {trial_id}")
+        grouped_target[trial_id] = target_value
+
+    trial_ids_sorted = sorted(grouped_pred.keys())
+    trial_pred = np.stack(
+        [np.mean(np.stack(grouped_pred[trial_id], axis=0), axis=0) for trial_id in trial_ids_sorted],
+        axis=0,
+    )
+    trial_target = np.array([grouped_target[trial_id] for trial_id in trial_ids_sorted])
+    return trial_pred, trial_target

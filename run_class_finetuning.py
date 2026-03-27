@@ -172,7 +172,15 @@ def get_args():
 
     parser.add_argument('--enable_deepspeed', action='store_true', default=False)
     parser.add_argument('--dataset', default='TUAB', type=str,
-                        help='dataset: TUAB | TUEV')
+                        help='dataset: TUAB | TUEV | FACED')
+    parser.add_argument('--data_path', default='', type=str,
+                        help='root directory of the prepared dataset')
+    parser.add_argument('--fold', default=0, type=int,
+                        help='test fold index for FACED subject-independent evaluation')
+    parser.add_argument('--n_folds', default=10, type=int,
+                        help='number of subject folds for FACED')
+    parser.add_argument('--val_fold_offset', default=1, type=int,
+                        help='offset from test fold to choose the validation fold for FACED')
 
     known_args, _ = parser.parse_known_args()
 
@@ -212,19 +220,32 @@ def get_models(args):
 
 def get_dataset(args):
     if args.dataset == 'TUAB':
-        train_dataset, test_dataset, val_dataset = utils.prepare_TUAB_dataset("path/to/TUAB")
+        dataset_root = args.data_path or "path/to/TUAB"
+        train_dataset, test_dataset, val_dataset = utils.prepare_TUAB_dataset(dataset_root)
         ch_names = ['EEG FP1', 'EEG FP2-REF', 'EEG F3-REF', 'EEG F4-REF', 'EEG C3-REF', 'EEG C4-REF', 'EEG P3-REF', 'EEG P4-REF', 'EEG O1-REF', 'EEG O2-REF', 'EEG F7-REF', \
                     'EEG F8-REF', 'EEG T3-REF', 'EEG T4-REF', 'EEG T5-REF', 'EEG T6-REF', 'EEG A1-REF', 'EEG A2-REF', 'EEG FZ-REF', 'EEG CZ-REF', 'EEG PZ-REF', 'EEG T1-REF', 'EEG T2-REF']
         ch_names = [name.split(' ')[-1].split('-')[0] for name in ch_names]
         args.nb_classes = 1
         metrics = ["pr_auc", "roc_auc", "accuracy", "balanced_accuracy"]
     elif args.dataset == 'TUEV':
-        train_dataset, test_dataset, val_dataset = utils.prepare_TUEV_dataset("path/to/TUEV")
+        dataset_root = args.data_path or "path/to/TUEV"
+        train_dataset, test_dataset, val_dataset = utils.prepare_TUEV_dataset(dataset_root)
         ch_names = ['EEG FP1-REF', 'EEG FP2-REF', 'EEG F3-REF', 'EEG F4-REF', 'EEG C3-REF', 'EEG C4-REF', 'EEG P3-REF', 'EEG P4-REF', 'EEG O1-REF', 'EEG O2-REF', 'EEG F7-REF', \
                     'EEG F8-REF', 'EEG T3-REF', 'EEG T4-REF', 'EEG T5-REF', 'EEG T6-REF', 'EEG A1-REF', 'EEG A2-REF', 'EEG FZ-REF', 'EEG CZ-REF', 'EEG PZ-REF', 'EEG T1-REF', 'EEG T2-REF']
         ch_names = [name.split(' ')[-1].split('-')[0] for name in ch_names]
         args.nb_classes = 6
         metrics = ["accuracy", "balanced_accuracy", "cohen_kappa", "f1_weighted"]
+    elif args.dataset == 'FACED':
+        if not args.data_path:
+            raise ValueError("--data_path is required when --dataset FACED")
+        train_dataset, test_dataset, val_dataset = utils.prepare_FACED_dataset(
+            args.data_path, fold=args.fold, n_folds=args.n_folds, val_fold_offset=args.val_fold_offset
+        )
+        ch_names = utils.FACED_CH_NAMES
+        args.nb_classes = 9
+        metrics = utils.FACED_METRICS
+    else:
+        raise ValueError(f"Unsupported dataset: {args.dataset}")
     return train_dataset, test_dataset, val_dataset, ch_names, metrics
 
 
@@ -458,19 +479,22 @@ def main(args, ds_init):
         optimizer=optimizer, loss_scaler=loss_scaler, model_ema=model_ema)
             
     if args.eval:
-        balanced_accuracy = []
-        accuracy = []
-        for data_loader in data_loader_test:
+        test_loaders = data_loader_test if isinstance(data_loader_test, list) else [data_loader_test]
+        metric_key = 'trial_accuracy' if args.dataset == 'FACED' else 'accuracy'
+        metric_values = []
+        balanced_values = []
+        for data_loader in test_loaders:
             test_stats = evaluate(data_loader, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=(args.nb_classes == 1))
-            accuracy.append(test_stats['accuracy'])
-            balanced_accuracy.append(test_stats['balanced_accuracy'])
-        print(f"======Accuracy: {np.mean(accuracy)} {np.std(accuracy)}, balanced accuracy: {np.mean(balanced_accuracy)} {np.std(balanced_accuracy)}")
+            metric_values.append(test_stats[metric_key])
+            balanced_values.append(test_stats.get('trial_balanced_accuracy', test_stats['balanced_accuracy']))
+            print(test_stats)
+        print(f"======{metric_key}: {np.mean(metric_values)} {np.std(metric_values)}, balanced accuracy: {np.mean(balanced_values)} {np.std(balanced_values)}")
         exit(0)
 
     print(f"Start training for {args.epochs} epochs")
     start_time = time.time()
-    max_accuracy = 0.0
-    max_accuracy_test = 0.0
+    best_val_score = -float("inf")
+    best_test_score = -float("inf")
     for epoch in range(args.start_epoch, args.epochs):
         if args.distributed:
             data_loader_train.sampler.set_epoch(epoch)
@@ -492,50 +516,28 @@ def main(args, ds_init):
             
         if data_loader_val is not None:
             val_stats = evaluate(data_loader_val, model, device, header='Val:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
-            print(f"Accuracy of the network on the {len(dataset_val)} val EEG: {val_stats['accuracy']:.2f}%")
+            primary_metric = 'trial_accuracy' if 'trial_accuracy' in val_stats else 'accuracy'
+            primary_test_metric = 'trial_accuracy' if not isinstance(data_loader_test, list) and args.dataset == 'FACED' else primary_metric
+            print(f"{primary_metric} of the network on the {len(dataset_val)} val EEG: {val_stats[primary_metric]:.2f}%")
             test_stats = evaluate(data_loader_test, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
-            print(f"Accuracy of the network on the {len(dataset_test)} test EEG: {test_stats['accuracy']:.2f}%")
+            print(f"{primary_test_metric} of the network on the {len(dataset_test)} test EEG: {test_stats[primary_test_metric]:.2f}%")
             
-            if max_accuracy < val_stats["accuracy"]:
-                max_accuracy = val_stats["accuracy"]
+            if best_val_score < val_stats[primary_metric]:
+                best_val_score = val_stats[primary_metric]
                 if args.output_dir and args.save_ckpt:
                     utils.save_model(
                         args=args, model=model, model_without_ddp=model_without_ddp, optimizer=optimizer,
                         loss_scaler=loss_scaler, epoch="best", model_ema=model_ema)
-                max_accuracy_test = test_stats["accuracy"]
+                best_test_score = test_stats[primary_test_metric]
 
-            print(f'Max accuracy val: {max_accuracy:.2f}%, max accuracy test: {max_accuracy_test:.2f}%')
+            print(f'Best {primary_metric} val: {best_val_score:.2f}%, best test: {best_test_score:.2f}%')
             if log_writer is not None:
                 for key, value in val_stats.items():
-                    if key == 'accuracy':
-                        log_writer.update(accuracy=value, head="val", step=epoch)
-                    elif key == 'balanced_accuracy':
-                        log_writer.update(balanced_accuracy=value, head="val", step=epoch)
-                    elif key == 'f1_weighted':
-                        log_writer.update(f1_weighted=value, head="val", step=epoch)
-                    elif key == 'pr_auc':
-                        log_writer.update(pr_auc=value, head="val", step=epoch)
-                    elif key == 'roc_auc':
-                        log_writer.update(roc_auc=value, head="val", step=epoch)
-                    elif key == 'cohen_kappa':
-                        log_writer.update(cohen_kappa=value, head="val", step=epoch)
-                    elif key == 'loss':
-                        log_writer.update(loss=value, head="val", step=epoch)
+                    if isinstance(value, (int, float, np.floating, np.integer)):
+                        log_writer.update(**{key: value}, head="val", step=epoch)
                 for key, value in test_stats.items():
-                    if key == 'accuracy':
-                        log_writer.update(accuracy=value, head="test", step=epoch)
-                    elif key == 'balanced_accuracy':
-                        log_writer.update(balanced_accuracy=value, head="test", step=epoch)
-                    elif key == 'f1_weighted':
-                        log_writer.update(f1_weighted=value, head="test", step=epoch)
-                    elif key == 'pr_auc':
-                        log_writer.update(pr_auc=value, head="test", step=epoch)
-                    elif key == 'roc_auc':
-                        log_writer.update(roc_auc=value, head="test", step=epoch)
-                    elif key == 'cohen_kappa':
-                        log_writer.update(cohen_kappa=value, head="test", step=epoch)
-                    elif key == 'loss':
-                        log_writer.update(loss=value, head="test", step=epoch)
+                    if isinstance(value, (int, float, np.floating, np.integer)):
+                        log_writer.update(**{key: value}, head="test", step=epoch)
                 
             log_stats = {**{f'train_{k}': v for k, v in train_stats.items()},
                          **{f'val_{k}': v for k, v in val_stats.items()},

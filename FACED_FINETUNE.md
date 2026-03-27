@@ -1,0 +1,148 @@
+# FACED Fine-Tuning With LaBraM
+
+This guide runs 9-class, subject-independent emotion recognition on the FACED processed EEG files.
+
+## What This Pipeline Does
+
+1. Reads `Processed_data/subXXX.pkl` FACED subject files.
+2. Resamples each trial from `250 Hz` to `200 Hz` so it matches LaBraM's fixed `200`-sample patching.
+3. Cuts each 30-second trial into `8 s` windows with a configurable stride.
+4. Creates deterministic subject folds for subject-independent evaluation.
+5. Fine-tunes LaBraM on window-level samples.
+6. Reports both window-level and trial-level metrics. For FACED, the main metric to watch is `trial_accuracy`.
+
+## Expected Inputs
+
+- FACED processed subject files, for example:
+  - `C:\Users\prakh\Downloads\FACED-Labram-V2\Processed_data\Processed_data\sub000.pkl`
+- LaBraM checkpoint:
+  - [labram-base.pth](/C:/Users/prakh/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth)
+
+## 1. Create The Environment
+
+From [LaBraM](/C:/Users/prakh/Downloads/FACED-Labram-V2/LaBraM):
+
+```powershell
+conda create -n labram python=3.11
+conda activate labram
+conda install pytorch==2.0.1 torchvision==0.15.2 torchaudio==2.0.2 pytorch-cuda=11.8 -c pytorch -c nvidia
+conda install tensorboardX
+pip install -r requirements.txt
+```
+
+## 2. Build The FACED Windows
+
+Run this once:
+
+```powershell
+python dataset_maker/make_FACED.py `
+  --input_dir C:\Users\prakh\Downloads\FACED-Labram-V2\Processed_data\Processed_data `
+  --output_dir C:\Users\prakh\Downloads\FACED-Labram-V2\FACED_prepared `
+  --window_seconds 8 `
+  --stride_seconds 4 `
+  --n_folds 10 `
+  --split_seed 2024
+```
+
+This creates:
+
+- `FACED_prepared/windows/...`
+- `FACED_prepared/metadata.csv`
+- `FACED_prepared/folds.json`
+- `FACED_prepared/dataset_info.json`
+
+## 3. Train One Fold
+
+From [LaBraM](/C:/Users/prakh/Downloads/FACED-Labram-V2/LaBraM):
+
+```powershell
+python run_class_finetuning.py `
+  --output_dir C:\Users\prakh\Downloads\FACED-Labram-V2\outputs\faced_fold0 `
+  --log_dir C:\Users\prakh\Downloads\FACED-Labram-V2\logs\faced_fold0 `
+  --model labram_base_patch200_200 `
+  --finetune C:\Users\prakh\Downloads\FACED-Labram-V2\LaBraM\checkpoints\labram-base.pth `
+  --data_path C:\Users\prakh\Downloads\FACED-Labram-V2\FACED_prepared `
+  --dataset FACED `
+  --fold 0 `
+  --n_folds 10 `
+  --val_fold_offset 1 `
+  --input_size 1600 `
+  --batch_size 32 `
+  --lr 1e-4 `
+  --weight_decay 0.05 `
+  --epochs 50 `
+  --warmup_epochs 5 `
+  --layer_decay 0.65 `
+  --drop_path 0.1 `
+  --disable_rel_pos_bias `
+  --abs_pos_emb `
+  --disable_qkv_bias `
+  --seed 0
+```
+
+Notes:
+
+- `--input_size 1600` matches the `8 s x 200 Hz` window length.
+- `trial_accuracy` is the most important metric for FACED.
+- The saved best checkpoint is `checkpoint-best.pth` inside the output directory.
+
+## 4. Evaluate A Trained Fold
+
+```powershell
+python run_class_finetuning.py `
+  --eval `
+  --output_dir C:\Users\prakh\Downloads\FACED-Labram-V2\outputs\faced_fold0 `
+  --model labram_base_patch200_200 `
+  --resume C:\Users\prakh\Downloads\FACED-Labram-V2\outputs\faced_fold0\checkpoint-best.pth `
+  --data_path C:\Users\prakh\Downloads\FACED-Labram-V2\FACED_prepared `
+  --dataset FACED `
+  --fold 0 `
+  --n_folds 10 `
+  --val_fold_offset 1 `
+  --input_size 1600 `
+  --batch_size 32 `
+  --disable_rel_pos_bias `
+  --abs_pos_emb `
+  --disable_qkv_bias
+```
+
+## 5. Run All 10 Folds
+
+You can use the helper script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/run_faced_10fold.ps1 `
+  -DataRoot C:\Users\prakh\Downloads\FACED-Labram-V2\FACED_prepared `
+  -OutputRoot C:\Users\prakh\Downloads\FACED-Labram-V2\outputs `
+  -LogRoot C:\Users\prakh\Downloads\FACED-Labram-V2\logs `
+  -Checkpoint C:\Users\prakh\Downloads\FACED-Labram-V2\LaBraM\checkpoints\labram-base.pth
+```
+
+## 6. What To Report
+
+For each fold, report:
+
+- `trial_accuracy`
+- `trial_balanced_accuracy`
+- `trial_f1_weighted`
+- `trial_cohen_kappa`
+
+Then average those metrics across the 10 folds.
+
+## Practical Defaults
+
+- Window length: `8 s`
+- Stride: `4 s`
+- Batch size: `32`
+- LR: `1e-4`
+- Epochs: `50`
+- Warmup: `5`
+- Weight decay: `0.05`
+- Layer decay: `0.65`
+
+## Troubleshooting
+
+- If CUDA runs out of memory, reduce `--batch_size` to `16`.
+- If training is unstable, try `--lr 5e-5`.
+- If you want more overlap, rebuild the dataset with `--stride_seconds 2`.
+- If you rebuild the dataset with a new window or stride, point `--data_path` to the rebuilt output directory.
