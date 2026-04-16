@@ -81,6 +81,8 @@ def get_args():
                         help='Drop path rate (default: 0.1)')
 
     parser.add_argument('--disable_eval_during_finetuning', action='store_true', default=False)
+    parser.add_argument('--disable_test_during_finetuning', action='store_true', default=False,
+                        help='skip test-fold evaluation during training so hyperparameter tuning can use validation only')
 
     parser.add_argument('--model_ema', action='store_true', default=False)
     parser.add_argument('--model_ema_decay', type=float, default=0.9999, help='')
@@ -533,40 +535,52 @@ def main(args, ds_init):
         if data_loader_val is not None:
             val_stats = evaluate(data_loader_val, model, device, header='Val:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
             primary_metric = 'trial_accuracy' if 'trial_accuracy' in val_stats else 'accuracy'
-            primary_test_metric = 'trial_accuracy' if not isinstance(data_loader_test, list) and args.dataset == 'FACED' else primary_metric
             print(f"{primary_metric} of the network on the {len(dataset_val)} val EEG: {format_percent(val_stats[primary_metric])}")
-            if isinstance(data_loader_test, list):
-                test_stats_list = [
-                    evaluate(data_loader, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
-                    for data_loader in data_loader_test
-                ]
-                test_stats = average_stats(test_stats_list)
-            else:
-                test_stats = evaluate(data_loader_test, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
-            print(f"{primary_test_metric} of the network on the {len(dataset_test)} test EEG: {format_percent(test_stats[primary_test_metric])}")
             
-            if best_val_score < val_stats[primary_metric]:
+            is_new_best = best_val_score < val_stats[primary_metric]
+            if is_new_best:
                 best_val_score = val_stats[primary_metric]
                 if args.output_dir and args.save_ckpt:
                     utils.save_model(
                         args=args, model=model, model_without_ddp=model_without_ddp, optimizer=optimizer,
                         loss_scaler=loss_scaler, epoch="best", model_ema=model_ema)
-                best_test_score = test_stats[primary_test_metric]
 
-            print(f'Best {primary_metric} val: {format_percent(best_val_score)}, best test: {format_percent(best_test_score)}')
+            if args.disable_test_during_finetuning:
+                print(f'Best {primary_metric} val: {format_percent(best_val_score)}')
+                test_stats = None
+            else:
+                primary_test_metric = 'trial_accuracy' if not isinstance(data_loader_test, list) and args.dataset == 'FACED' else primary_metric
+                if isinstance(data_loader_test, list):
+                    test_stats_list = [
+                        evaluate(data_loader, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
+                        for data_loader in data_loader_test
+                    ]
+                    test_stats = average_stats(test_stats_list)
+                else:
+                    test_stats = evaluate(data_loader_test, model, device, header='Test:', ch_names=ch_names, metrics=metrics, is_binary=args.nb_classes == 1)
+                print(f"{primary_test_metric} of the network on the {len(dataset_test)} test EEG: {format_percent(test_stats[primary_test_metric])}")
+
+                if is_new_best:
+                    best_test_score = test_stats[primary_test_metric]
+
+                print(f'Best {primary_metric} val: {format_percent(best_val_score)}, best test: {format_percent(best_test_score)}')
             if log_writer is not None:
                 for key, value in val_stats.items():
                     if isinstance(value, (int, float, np.floating, np.integer)):
                         log_writer.update(**{key: value}, head="val", step=epoch)
-                for key, value in test_stats.items():
-                    if isinstance(value, (int, float, np.floating, np.integer)):
-                        log_writer.update(**{key: value}, head="test", step=epoch)
+                if test_stats is not None:
+                    for key, value in test_stats.items():
+                        if isinstance(value, (int, float, np.floating, np.integer)):
+                            log_writer.update(**{key: value}, head="test", step=epoch)
                 
-            log_stats = {**{f'train_{k}': v for k, v in train_stats.items()},
-                         **{f'val_{k}': v for k, v in val_stats.items()},
-                         **{f'test_{k}': v for k, v in test_stats.items()},
-                         'epoch': epoch,
-                         'n_parameters': n_parameters}
+            log_stats = {
+                **{f'train_{k}': v for k, v in train_stats.items()},
+                **{f'val_{k}': v for k, v in val_stats.items()},
+                'epoch': epoch,
+                'n_parameters': n_parameters,
+            }
+            if test_stats is not None:
+                log_stats.update({f'test_{k}': v for k, v in test_stats.items()})
         else:
             log_stats = {**{f'train_{k}': v for k, v in train_stats.items()},
                          'epoch': epoch,

@@ -141,6 +141,128 @@ For each fold, report:
 
 Then average those metrics across the 10 folds.
 
+## 7. Hyperparameter Tuning
+
+The repo now includes a config-driven tuning workflow in:
+
+- [faced_tuning.py](/home/admin/Downloads/FACED-Labram-V2/LaBraM/scripts/faced_tuning.py)
+- [faced_tune_8s.json](/home/admin/Downloads/FACED-Labram-V2/LaBraM/configs/faced_tune_8s.json)
+- [faced_tune_4s.json](/home/admin/Downloads/FACED-Labram-V2/LaBraM/configs/faced_tune_4s.json)
+
+The tuning workflow is intentionally split into two phases:
+
+1. tune on the validation fold only
+2. after choosing the best config, rerun it with full test evaluation
+
+During tuning, test-fold evaluation is disabled so model selection is based only on validation performance.
+
+### 8 s Tuning
+
+Prepare the `8 s / 4 s` dataset variant:
+
+```bash
+python scripts/faced_tuning.py prepare-data \
+  --config configs/faced_tune_8s.json \
+  --raw-input-dir /home/admin/Downloads/FACED-Labram-V2/Processed_data/Processed_data \
+  --prepared-root /home/admin/Downloads/FACED-Labram-V2/prepared_data
+```
+
+Run the 8 s sweep on the tuning folds listed in the config:
+
+```bash
+python scripts/faced_tuning.py run-tuning \
+  --config configs/faced_tune_8s.json \
+  --prepared-root /home/admin/Downloads/FACED-Labram-V2/prepared_data \
+  --runs-root /home/admin/Downloads/FACED-Labram-V2/hparam_runs \
+  --checkpoint /home/admin/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth
+```
+
+Summarize the sweep and rank configs by mean `val_trial_accuracy`:
+
+```bash
+python scripts/faced_tuning.py summarize-tuning \
+  --config configs/faced_tune_8s.json \
+  --runs-root /home/admin/Downloads/FACED-Labram-V2/hparam_runs
+```
+
+Run the selected best 8 s config on all 10 folds with test evaluation enabled:
+
+```bash
+python scripts/faced_tuning.py run-final \
+  --config configs/faced_tune_8s.json \
+  --prepared-root /home/admin/Downloads/FACED-Labram-V2/prepared_data \
+  --runs-root /home/admin/Downloads/FACED-Labram-V2/hparam_runs \
+  --checkpoint /home/admin/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth \
+  --best-from-summary
+```
+
+Summarize the final 8 s run:
+
+```bash
+python scripts/faced_tuning.py summarize-final \
+  --config configs/faced_tune_8s.json \
+  --runs-root /home/admin/Downloads/FACED-Labram-V2/hparam_runs \
+  --best-from-summary
+```
+
+### 4 s Tuning
+
+Prepare the `4 s / 2 s` dataset variant:
+
+```bash
+python scripts/faced_tuning.py prepare-data \
+  --config configs/faced_tune_4s.json \
+  --raw-input-dir /home/admin/Downloads/FACED-Labram-V2/Processed_data/Processed_data \
+  --prepared-root /home/admin/Downloads/FACED-Labram-V2/prepared_data
+```
+
+Run the 4 s sweep:
+
+```bash
+python scripts/faced_tuning.py run-tuning \
+  --config configs/faced_tune_4s.json \
+  --prepared-root /home/admin/Downloads/FACED-Labram-V2/prepared_data \
+  --runs-root /home/admin/Downloads/FACED-Labram-V2/hparam_runs \
+  --checkpoint /home/admin/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth
+```
+
+Summarize the sweep:
+
+```bash
+python scripts/faced_tuning.py summarize-tuning \
+  --config configs/faced_tune_4s.json \
+  --runs-root /home/admin/Downloads/FACED-Labram-V2/hparam_runs
+```
+
+Run the selected best 4 s config on all 10 folds:
+
+```bash
+python scripts/faced_tuning.py run-final \
+  --config configs/faced_tune_4s.json \
+  --prepared-root /home/admin/Downloads/FACED-Labram-V2/prepared_data \
+  --runs-root /home/admin/Downloads/FACED-Labram-V2/hparam_runs \
+  --checkpoint /home/admin/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth \
+  --best-from-summary
+```
+
+Summarize the final 4 s run:
+
+```bash
+python scripts/faced_tuning.py summarize-final \
+  --config configs/faced_tune_4s.json \
+  --runs-root /home/admin/Downloads/FACED-Labram-V2/hparam_runs \
+  --best-from-summary
+```
+
+### Search Spaces Included
+
+The default search spaces are intentionally narrow and practical:
+
+- `8 s`: tunes `lr`, `drop_path`, `layer_decay`, and `clip_grad`
+- `4 s`: tunes `batch_size`, `lr`, `drop_path`, `layer_decay`, and `clip_grad`
+
+If you want to enlarge or shrink the search, edit the JSON config files directly.
+
 ## Practical Defaults
 
 - Window length: `8 s`

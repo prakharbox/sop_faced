@@ -1,0 +1,31 @@
+{
+  "experiment_name": "faced_tune_8s",
+  "model": "labram_base_patch200_200",
+  "selection_metric": "val_trial_accuracy",
+  "dataset": {
+    "window_seconds": 8.0,
+    "stride_seconds": 4.0,
+    "input_size": 1600,
+    "n_folds": 10,
+    "split_seed": 2024,
+    "val_fold_offset": 1
+  },
+  "fixed_args": {
+    "batch_size": 32,
+    "epochs": 50,
+    "warmup_epochs": 5,
+    "weight_decay": 0.05,
+    "seed": 0,
+    "disable_rel_pos_bias": true,
+    "abs_pos_emb": true,
+    "disable_qkv_bias": true
+  },
+  "search_space": {
+    "lr": [3e-05, 5e-05, 0.0001],
+    "drop_path": [0.0, 0.1],
+    "layer_decay": [0.65, 0.75],
+    "clip_grad": [3.0]
+  },
+  "tuning_folds": [0, 1, 2, 3, 4],
+  "final_folds": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+}
