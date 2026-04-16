@@ -263,6 +263,43 @@ The default search spaces are intentionally narrow and practical:
 
 If you want to enlarge or shrink the search, edit the JSON config files directly.
 
+## 8. Simple Unattended 8 s Pipeline
+
+If your `8 s / 4 s` FACED dataset is already prepared and you want one command that:
+
+1. runs an Optuna-based hyperparameter search on the prepared `8 s` dataset
+2. automatically selects the best trial by mean validation `trial_accuracy`
+3. runs the final 10-fold training with that selected trial
+
+use:
+
+```bash
+bash scripts/run_faced_8s_hparam_and_final.sh \
+  /home/admin/Downloads/FACED-Labram-V2/FACED_prepared \
+  /home/admin/Downloads/FACED-Labram-V2/hparam_pipeline_runs \
+  /home/admin/Downloads/FACED-Labram-V2/LaBraM/checkpoints/labram-base.pth
+```
+
+This uses the existing prepared `8 s` dataset directly. It does not rebuild the data.
+
+By default, the script:
+
+- tunes on folds `0 1 2 3 4`
+- uses Optuna TPE search with pruning
+- searches over `lr`, `weight_decay`, `drop_path`, `layer_decay`, and `smoothing`
+- keeps the proven `8 s` data preparation and batch setup fixed
+- then reruns the selected best config on all 10 folds
+
+Outputs are written under the output root you provide:
+
+- `optuna_study.db`
+- `optuna_trials.csv`
+- `best_trial.json`
+- `final_full_run/final_summary.json`
+- `final_full_run/final_summary.csv`
+
+The final number to report remains the mean test `trial_accuracy` from `final_full_run/final_summary.json`.
+
 ## Practical Defaults
 
 - Window length: `8 s`
